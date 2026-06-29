@@ -1,131 +1,1891 @@
 <!DOCTYPE html>
-<html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D ボウリングゲーム - スリングショット＆スピン</title>
+    <!-- Tailwind CSS for UI styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Three.js for 3D Graphics -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+            background-color: #0a0f1d;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            touch-action: none; /* スマホのスクロールを防止 */
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            cursor: grab;
+        }
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        /* Visual pointer feedback */
+        .drag-indicator {
+            position: absolute;
+            border-radius: 50%;
+            background: rgba(99, 102, 241, 0.15);
+            border: 2px solid rgba(99, 102, 241, 0.5);
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            transition: width 0.1s, height 0.1s;
+            z-index: 5;
+        }
+        /* Custom neon text styling */
+        .neon-text {
+            text-shadow: 0 0 10px rgba(99, 102, 241, 0.6), 0 0 20px rgba(99, 102, 241, 0.4);
+        }
+        /* Pulsing start button */
+        .btn-glow {
+            box-shadow: 0 0 15px rgba(99, 102, 241, 0.5);
+            transition: all 0.3s ease;
+        }
+        .btn-glow:hover {
+            box-shadow: 0 0 25px rgba(99, 102, 241, 0.8);
+            transform: scale(1.02);
+        }
+    </style>
+</head>
 <body>
-    <!-- 1. 画用紙（Canvas）を用意する -->
-    <canvas id="gameCanvas" width="800" height="600" style="background: #eee;"></canvas>
 
+    <!-- 3D Canvas Container -->
+    <div id="canvas-container"></div>
+    <div id="drag-pointer" class="drag-indicator w-0 h-0"></div>
+
+    <!-- UI Overlay -->
+    <div class="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
+        
+        <!-- Top Bar: Scores & Header -->
+        <div class="w-full flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pointer-events-auto">
+            <!-- Title & Round Info -->
+            <div class="glass-panel text-white px-5 py-3 rounded-2xl flex items-center gap-4 shadow-2xl">
+                <div class="bg-indigo-600 w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-lg shadow-indigo-500/30">
+                    <i class="fas fa-bowling-ball text-white animate-spin" style="animation-duration: 4s;"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-wider neon-text">3D BOWLING</h1>
+                    <p class="text-xs text-slate-400 font-semibold" id="frame-display">フレーム: 1 / 10 | 投球: 1</p>
+                </div>
+            </div>
+
+            <!-- Scoreboard -->
+            <div class="glass-panel text-white p-3 rounded-2xl shadow-2xl overflow-x-auto max-w-full">
+                <div class="flex items-center gap-1 text-center text-xs md:text-sm font-mono min-w-[500px] md:min-w-0">
+                    <div class="flex flex-col border-r border-slate-700 pr-2 mr-1">
+                        <span class="text-[10px] text-slate-400 font-sans">TOTAL</span>
+                        <span class="text-xl font-bold text-amber-400 px-2" id="total-score">0</span>
+                    </div>
+                    <div id="frames-container" class="flex gap-1">
+                        <!-- Generates via JS -->
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Floating Central Message Board -->
+        <div class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center pointer-events-none hidden transition-all duration-300 scale-50 opacity-0" id="announcement-zone">
+            <h2 class="text-5xl md:text-8xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 via-red-500 to-pink-500 tracking-wider filter drop-shadow-[0_5px_5px_rgba(0,0,0,0.8)]" id="announcement-text">STRIKE!</h2>
+            <p class="text-white text-lg md:text-2xl mt-2 font-bold drop-shadow-md" id="announcement-subtext">素晴らしい投球！</p>
+        </div>
+
+        <!-- Real-time Power & Spin HUD (Visible while dragging) -->
+        <div class="absolute top-24 left-1/2 transform -translate-x-1/2 text-center pointer-events-none transition-all duration-200 opacity-0 scale-75" id="power-hud">
+            <div class="glass-panel px-6 py-3.5 rounded-3xl shadow-2xl border border-indigo-500/30 flex flex-col gap-2.5 min-w-[300px]">
+                
+                <!-- CHARGE LINE -->
+                <div class="flex items-center justify-between gap-3 w-full">
+                    <span class="text-[11px] font-black tracking-wider text-slate-400">CHARGE</span>
+                    <div class="w-36 bg-slate-800 h-2.5 rounded-full overflow-hidden border border-slate-700/50">
+                        <div id="hud-power-bar" class="h-full bg-gradient-to-r from-emerald-500 via-yellow-400 to-rose-500 transition-all duration-75" style="width: 0%"></div>
+                    </div>
+                    <span id="hud-power-text" class="text-xs font-black font-mono text-emerald-400 w-12 text-left">0%</span>
+                </div>
+
+                <!-- SPIN LINE -->
+                <div class="flex items-center justify-between gap-3 w-full">
+                    <span class="text-[11px] font-black tracking-wider text-slate-400">SPIN</span>
+                    <div class="w-36 bg-slate-800 h-2.5 rounded-full overflow-hidden border border-slate-700/50 relative">
+                        <!-- Center guideline for spin center -->
+                        <div class="absolute left-1/2 top-0 bottom-0 w-[1px] bg-slate-600/80 z-0"></div>
+                        <div id="hud-spin-bar-L" class="absolute h-full bg-teal-400 right-1/2 z-10 transition-all duration-75" style="width: 0%"></div>
+                        <div id="hud-spin-bar-R" class="absolute h-full bg-cyan-400 left-1/2 z-10 transition-all duration-75" style="width: 0%"></div>
+                    </div>
+                    <span id="hud-spin-text" class="text-xs font-black font-mono text-slate-400 w-12 text-left">0%</span>
+                </div>
+
+                <div class="text-[10px] text-slate-400 font-medium tracking-wide border-t border-slate-800/80 pt-2 flex items-center justify-center gap-1">
+                    <i class="fas fa-mouse text-indigo-400"></i>
+                    <span>ドラッグ中に<strong class="text-indigo-300">ホイールを回して</strong>カーブを調整！</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Simplified Status / Swipe Guide (Center Bottom) -->
+        <div class="absolute inset-x-0 bottom-8 flex flex-col items-center justify-center pointer-events-none transition-all duration-300" id="hud-zone">
+            
+            <!-- Setup Phase Guide -->
+            <div class="flex flex-col items-center gap-3" id="phase-aim">
+                <div class="glass-panel px-6 py-4 rounded-3xl text-sm font-semibold text-white flex flex-col items-center gap-2 shadow-2xl max-w-sm text-center border border-indigo-500/10">
+                    <div class="flex items-center gap-2 text-indigo-400 font-bold text-base mb-1 animate-pulse">
+                        <i class="fas fa-arrows-alt"></i>
+                        <span>スリングショット & スピン</span>
+                    </div>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        ボールを掴んで<strong class="text-white">手前に引くほどパワーチャージ</strong>！<br>
+                        さらに<strong class="text-teal-300">ホイールを回すと</strong>ボールを回せます。<br>
+                        狙いを定めパッと指を放すと発射されます。
+                    </p>
+                </div>
+            </div>
+
+            <!-- Watching Phase Status -->
+            <div id="phase-watch" class="hidden text-center glass-panel px-8 py-5 rounded-3xl shadow-2xl border border-indigo-500/20">
+                <div class="inline-block animate-spin text-indigo-400 text-3xl mb-1.5">
+                    <i class="fas fa-circle-notch"></i>
+                </div>
+                <p class="text-sm font-bold text-white tracking-widest">ボールが転がっています...</p>
+                <p class="text-[10px] text-indigo-300 mt-0.5">ピンのアクションを見守りましょう！</p>
+            </div>
+
+            <!-- Result Phase Controls -->
+            <div id="phase-result" class="hidden flex flex-col gap-3 text-center glass-panel p-6 rounded-3xl shadow-2xl max-w-sm pointer-events-auto border border-amber-500/20">
+                <p class="text-lg font-bold text-amber-400" id="result-text">ピンを 0 本倒しました！</p>
+                <div class="flex gap-2">
+                    <button id="btn-next" class="flex-1 px-6 py-3.5 bg-gradient-to-r from-indigo-500 to-indigo-600 hover:from-indigo-600 hover:to-indigo-700 active:scale-95 transition-all text-white font-bold rounded-2xl shadow-xl flex items-center justify-center gap-2">
+                        <span>次へ</span> <i class="fas fa-arrow-right"></i>
+                    </button>
+                    <button id="btn-return-title" class="px-6 py-3.5 bg-slate-700 hover:bg-slate-600 active:scale-95 transition-all text-white font-bold rounded-2xl shadow-xl flex items-center justify-center gap-2">
+                        <i class="fas fa-home"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Game Over Phase -->
+            <div id="phase-gameover" class="hidden flex flex-col gap-3 text-center glass-panel p-6 rounded-3xl shadow-2xl max-w-sm pointer-events-auto border border-rose-500/20 animate-fade-in">
+                <h3 class="text-2xl font-black text-rose-500 tracking-wider">GAME OVER</h3>
+                <p class="text-sm text-slate-300">最終合計スコア: <span id="final-score" class="font-bold text-amber-400 text-xl font-mono">0</span> 点</p>
+                <button id="btn-restart" class="px-8 py-3.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 active:scale-95 transition-all text-white font-bold rounded-2xl shadow-xl flex items-center justify-center gap-2">
+                    <i class="fas fa-redo"></i> <span>もう一度挑戦する</span>
+                </button>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Brand-New Interactive Title Screen (Welcome Modal) -->
+    <div id="welcome-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto">
+        <div class="glass-panel text-white max-w-md w-full rounded-3xl p-6 md:p-8 shadow-2xl border border-indigo-500/30 my-8">
+            <div class="text-center mb-6">
+                <div class="w-20 h-20 bg-gradient-to-tr from-indigo-600 to-purple-500 rounded-3xl flex items-center justify-center text-4xl mx-auto mb-4 shadow-lg shadow-indigo-500/40 border border-indigo-400/20">
+                    <i class="fas fa-bowling-ball text-white animate-bounce" style="animation-duration: 2.5s;"></i>
+                </div>
+                <h2 class="text-3xl font-black tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-indigo-300 via-purple-300 to-pink-300 filter drop-shadow">3D BOWLING</h2>
+                <p class="text-indigo-400 text-xs mt-1 font-semibold tracking-widest uppercase">Select Ball & Sling-Spin Style</p>
+            </div>
+
+            <!-- Ball Color Selection Area -->
+            <div class="mb-6 bg-slate-900/60 p-4 rounded-2xl border border-slate-800">
+                <h3 class="text-sm font-bold text-slate-300 mb-3 flex items-center gap-2">
+                    <i class="fas fa-palette text-indigo-400"></i>
+                    <span>ボールカラーを選択：</span>
+                </h3>
+                <div class="grid grid-cols-5 gap-2.5" id="color-selector">
+                    <!-- Cosmic -->
+                    <button data-color="cosmic" class="color-btn relative group h-12 rounded-xl bg-gradient-to-tr from-rose-500 via-purple-600 to-blue-500 border-2 border-indigo-500 ring-2 ring-indigo-500/30 scale-105 active:scale-95 transition-all shadow-md flex items-center justify-center" title="ネオンコズミック">
+                        <span class="text-white text-sm"><i class="fas fa-check"></i></span>
+                    </button>
+                    <!-- Volcano -->
+                    <button data-color="volcano" class="color-btn relative group h-12 rounded-xl bg-gradient-to-tr from-red-600 via-orange-500 to-yellow-400 border-2 border-transparent hover:border-slate-400 active:scale-95 transition-all shadow-md flex items-center justify-center" title="火山フューリー">
+                        <span class="text-white text-sm hidden"><i class="fas fa-check"></i></span>
+                    </button>
+                    <!-- Toxic -->
+                    <button data-color="toxic" class="color-btn relative group h-12 rounded-xl bg-gradient-to-tr from-emerald-600 via-green-500 to-lime-400 border-2 border-transparent hover:border-slate-400 active:scale-95 transition-all shadow-md flex items-center justify-center" title="サイバースライム">
+                        <span class="text-white text-sm hidden"><i class="fas fa-check"></i></span>
+                    </button>
+                    <!-- Ice -->
+                    <button data-color="ice" class="color-btn relative group h-12 rounded-xl bg-gradient-to-tr from-cyan-400 via-blue-500 to-indigo-700 border-2 border-transparent hover:border-slate-400 active:scale-95 transition-all shadow-md flex items-center justify-center" title="アイスサファイア">
+                        <span class="text-white text-sm hidden"><i class="fas fa-check"></i></span>
+                    </button>
+                    <!-- Gold -->
+                    <button data-color="gold" class="color-btn relative group h-12 rounded-xl bg-gradient-to-tr from-amber-600 via-yellow-500 to-amber-900 border-2 border-transparent hover:border-slate-400 active:scale-95 transition-all shadow-md flex items-center justify-center" title="ゴールドシャドウ">
+                        <span class="text-white text-sm hidden"><i class="fas fa-check"></i></span>
+                    </button>
+                </div>
+                <div class="text-center mt-2.5">
+                    <p id="color-name-display" class="text-xs font-bold text-indigo-300 tracking-wide">ネオンコズミック</p>
+                </div>
+            </div>
+
+            <!-- Controls Guide Section -->
+            <div class="space-y-3.5 text-xs mb-6 text-slate-300">
+                <div class="flex gap-3 items-start bg-slate-900/30 p-2.5 rounded-xl border border-slate-800/30">
+                    <span class="bg-indigo-950 text-indigo-400 w-6 h-6 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5"><i class="fas fa-backward"></i></span>
+                    <p><strong class="text-white">引いてチャージ：</strong> ボールをドラッグして手前に引くほどパワーゲージが溜まり、進行方向へ美しい3D矢印が伸びます。</p>
+                </div>
+                <div class="flex gap-3 items-start bg-slate-900/30 p-2.5 rounded-xl border border-slate-800/30">
+                    <span class="bg-indigo-950 text-indigo-400 w-6 h-6 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5"><i class="fas fa-mouse"></i></span>
+                    <p><strong class="text-white">ホイールでカーブ調整：</strong> ドラッグ中にマウスホイールを回すと驚異的なフック/スライス(スピン)をかけることができ、軌道線が大きく曲がります。</p>
+                </div>
+                <div class="flex gap-3 items-start bg-slate-900/30 p-2.5 rounded-xl border border-slate-800/30">
+                    <span class="bg-indigo-950 text-indigo-400 w-6 h-6 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0 mt-0.5"><i class="fas fa-release-ip"></i></span>
+                    <p><strong class="text-white">指を離してリリース：</strong> 狙う角度を微調整したら、マウスボタン(またはタッチ)をパッと放すだけで、豪快なスピンボールを発射します！</p>
+                </div>
+            </div>
+
+            <button id="btn-start" class="w-full py-4 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 font-bold rounded-2xl transition-all active:scale-95 text-center pointer-events-auto btn-glow text-base">
+                ゲームを始める <i class="fas fa-chevron-right ml-1"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Background Music & Sounds (Web Audio API synthesis inside JS) -->
     <script>
-        // 2. HTMLから画用紙を取得し、お絵かきセット（2dコンテキスト）を用意する
-        const canvas = document.getElementById("gameCanvas");
-        const ctx = canvas.getContext("2d");
+        const SoundFX = {
+            ctx: null,
+            init() {
+                if (!this.ctx) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+            },
+            playRoll() {
+                this.init();
+                const ctx = this.ctx;
+                
+                const bufferSize = ctx.sampleRate * 2;
+                const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1;
+                }
+                
+                const noise = ctx.createBufferSource();
+                noise.buffer = buffer;
+                
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.setValueAtTime(110, ctx.currentTime);
+                filter.Q.setValueAtTime(1.2, ctx.currentTime);
+                
+                const gain = ctx.createGain();
+                gain.gain.setValueAtTime(0.005, ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.015, ctx.currentTime + 0.3);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 2.0);
+                
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(ctx.destination);
+                
+                noise.start();
+                this.rollNode = { noise, gain };
+            },
+            stopRoll() {
+                if (this.rollNode) {
+                    try { this.rollNode.noise.stop(); } catch(e) {}
+                    this.rollNode = null;
+                }
+            },
+            playHit(intensity = 1) {
+                this.init();
+                const ctx = this.ctx;
+                const now = ctx.currentTime;
+                
+                for (let i = 0; i < 4; i++) {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    
+                    osc.type = i % 2 === 0 ? 'sine' : 'triangle';
+                    const freq = 130 + (i * 260) + (Math.random() * 40);
+                    osc.frequency.setValueAtTime(freq, now);
+                    osc.frequency.exponentialRampToValueAtTime(freq / 2, now + 0.12);
+                    
+                    const vol = 0.12 * intensity * (1 - i * 0.22);
+                    gain.gain.setValueAtTime(vol, now);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12 + (i * 0.04));
+                    
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start();
+                    osc.stop(now + 0.35);
+                }
 
-        // 主人公の初期座標
-        let playerX = 100;
-        let playerY = 50;
-        let playerSpeed = 5;
-        let playerHp = 3;
-        let playerRadius = 50;
+                const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.35, ctx.sampleRate);
+                const data = noiseBuffer.getChannelData(0);
+                for (let i = 0; i < data.length; i++) {
+                    data[i] = Math.random() * 2 - 1;
+                }
+                const noise = ctx.createBufferSource();
+                noise.buffer = noiseBuffer;
+                
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.setValueAtTime(850, now);
+                
+                const noiseGain = ctx.createGain();
+                noiseGain.gain.setValueAtTime(0.06 * intensity, now);
+                noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+                
+                noise.connect(filter);
+                filter.connect(noiseGain);
+                noiseGain.connect(ctx.destination);
+                noise.start();
+            },
+            playGutter() {
+                this.init();
+                const ctx = this.ctx;
+                const now = ctx.currentTime;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(80, now);
+                osc.frequency.linearRampToValueAtTime(50, now + 0.4);
+                
+                gain.gain.setValueAtTime(0.08, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+                
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(now + 0.5);
+            },
+            playUiClick() {
+                this.init();
+                const ctx = this.ctx;
+                const now = ctx.currentTime;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(550, now);
+                osc.frequency.exponentialRampToValueAtTime(1000, now + 0.06);
+                
+                gain.gain.setValueAtTime(0.04, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+                
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(now + 0.08);
+            },
+            playFanfare() {
+                this.init();
+                const ctx = this.ctx;
+                const now = ctx.currentTime;
+                const notes = [261.63, 329.63, 392.00, 523.25]; // C E G C
+                
+                notes.forEach((freq, idx) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+                    
+                    gain.gain.setValueAtTime(0.0, now + idx * 0.08);
+                    gain.gain.linearRampToValueAtTime(0.06, now + idx * 0.08 + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.4);
+                    
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + idx * 0.08);
+                    osc.stop(now + idx * 0.08 + 0.5);
+                });
+            }
+        };
+    </script>
 
-        // 敵の初期座標
-        let enemyX = canvas.width /2;
-        let enemyY = canvas.height /2;
-        let enemyRadius = 50;
+    <!-- Main Game Logic and 3D Rendering -->
+    <script>
+        // --- GAME STATE ---
+        const GameState = {
+            frame: 1,
+            ballInFrame: 1,
+            scores: Array.from({ length: 10 }, () => [null, null, null]), 
+            currentFrameScore: [],
+            cumulativeScores: Array(10).fill(null),
+            pinsState: Array(10).fill(true), // true = standing
+            totalScore: 0,
+            phase: 'setup', // 'setup', 'rolling', 'result', 'gameover'
+            selectedColor: 'cosmic', // Initial ball color selection
+            
+            reset() {
+                this.frame = 1;
+                this.ballInFrame = 1;
+                this.scores = Array.from({ length: 10 }, () => [null, null, null]);
+                this.cumulativeScores = Array(10).fill(null);
+                this.totalScore = 0;
+                this.phase = 'setup';
+                this.resetPins();
+            },
+            
+            resetPins() {
+                this.pinsState.fill(true);
+            }
+        };
 
-        // フラグ関係
-        let isAlive = true; // プレイヤーが生きているかどうか
-        let mbHit = false; // 当たったかどうかのフラグ
+        // --- BALL COLOR GRADIENTS DEFINE ---
+        const BALL_COLORS = {
+            cosmic: {
+                name: "ネオンコズミック",
+                stops: ["#f43f5e", "#ec4899", "#8b5cf6", "#3b82f6", "#0f172a"],
+                emissive: 0x4a1268,
+                emissiveIntensity: 1.2
+            },
+            volcano: {
+                name: "火山フューリー",
+                stops: ["#ef4444", "#f97316", "#f59e0b", "#7f1d1d", "#1e0505"],
+                emissive: 0x5b0c0c,
+                emissiveIntensity: 1.3
+            },
+            toxic: {
+                name: "サイバースライム",
+                stops: ["#10b981", "#84cc16", "#22c55e", "#064e3b", "#021a0f"],
+                emissive: 0x05351a,
+                emissiveIntensity: 1.4
+            },
+            ice: {
+                name: "アイスサファイア",
+                stops: ["#06b6d4", "#3b82f6", "#1d4ed8", "#1e3a8a", "#050b1e"],
+                emissive: 0x081e3f,
+                emissiveIntensity: 1.2
+            },
+            gold: {
+                name: "ゴールドシャドウ",
+                stops: ["#f59e0b", "#d97706", "#b45309", "#78350f", "#1c0d02"],
+                emissive: 0x3d2003,
+                emissiveIntensity: 1.1
+            }
+        };
 
-        // キー状態の保存
-        let keys = {};
-        document.addEventListener('keydown', function(event)
-        {
-            keys[event.key.toUpperCase()] = true;
-        });
-        document.addEventListener('keyup', function(event)
-        {
-            keys[event.key.toUpperCase()] = false;
-        });
+        // --- 3D SCENE VARIABLES ---
+        let scene, camera, renderer;
+        let lane, ball;
+        let lights = {};
+        let trajectoryLine;
+        let ballGuideRing, ballChargeRing; // Visual aides for setup phase
+        let aimArrow; // Beautiful 3D directional arrow
 
+        // Alley Layout Dimensions
+        const LANE_WIDTH = 3.5;
+        const LANE_LENGTH = 30;
+        const PIN_START_Z = -12; 
+        const BALL_START_Z = 12;  
+        const GUTTER_LEFT = -LANE_WIDTH / 2;
+        const GUTTER_RIGHT = LANE_WIDTH / 2;
 
-        function KeyUpdate()
-        {
-             // キー入力に応じてキャラクターの座標を更新
-            if (keys['W'])
-            {playerY -= playerSpeed; }
-            if (keys['S'])
-            { playerY += playerSpeed; }
-            if (keys['A'])
-            { playerX -= playerSpeed; }
-            if (keys['D'])
-            { playerX += playerSpeed; }
+        let ballPhysics = {
+            position: new THREE.Vector3(0, 0.25, BALL_START_Z),
+            velocity: new THREE.Vector3(0, 0, 0),
+            spin: 0, 
+            radius: 0.25,
+            isGutter: false,
+            isOut: false
+        };
 
-            if (playerX < playerRadius) { playerX = playerRadius; } // 画面端
-            if (playerX > canvas.width - playerRadius) { playerX = canvas.width - playerRadius; }
-            if (playerY < playerRadius) { playerY = playerRadius; }
-            if (playerY > canvas.height - playerRadius) { playerY = canvas.height - playerRadius; }
+        // Internal Aim Cache (Calculated from drag gesture)
+        let currentAim = {
+            posX: 0,
+            angle: 0,
+            power: 12,
+            spin: 0
+        };
+
+        // Curve Line Precision Dots
+        const TRAJECTORY_DOTS_COUNT = 30;
+
+        // Pin 3D Setup Positions (Pyramid Layout)
+        const PIN_LAYOUT = [
+            { x: 0, z: 0 }, 
+            { x: -0.25, z: -0.4 }, { x: 0.25, z: -0.4 }, 
+            { x: -0.5, z: -0.8 }, { x: 0, z: -0.8 }, { x: 0.5, z: -0.8 }, 
+            { x: -0.75, z: -1.2 }, { x: -0.25, z: -1.2 }, { x: 0.25, z: -1.2 }, { x: 0.75, z: -1.2 } 
+        ];
+
+        let pinObjects = []; 
+        let pinsNeedsChecking = false;
+
+        // --- STREAMING_CHUNK: Setup WebGL engine with shadow mapping ---
+        // --- INIT 3D SCENE ---
+        function initEngine() {
+            const container = document.getElementById('canvas-container');
+            
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0f1d);
+            scene.fog = new THREE.FogExp2(0x0a0f1d, 0.025);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+            resetCamera();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            setupLights();
+            buildEnvironment();
+            createBall();
+            createPins();
+            createTrajectoryLine();
+            createVisualGuides();
+
+            window.addEventListener('resize', onWindowResize);
         }
 
-    // 3. 描画する関数
-    function draw()
-    {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        if (!isAlive) {
-            ctx.fillText("プレイヤー死亡", 10, 50);
-           return;
+        function resetCamera() {
+            // カメラを少しだけ下げ、臨場感をより引き出して手元のボールをクローズアップ
+            camera.position.set(0, 1.85, BALL_START_Z + 2.1);
+            camera.lookAt(0, 0.35, -5);
         }
 
-         ctx.fillStyle = "rgb(0, 200, 200)";
-         ctx.beginPath();
-         ctx.arc(playerX, playerY, playerRadius, 0, Math.PI * 2);
-         ctx.fill();
+        function setupLights() {
+            lights.ambient = new THREE.AmbientLight(0xffffff, 0.35);
+            scene.add(lights.ambient);
 
-         ctx.fillStyle = "Red";
-         ctx.font = "20px Arial";
-         ctx.fillText(
-            "X: " + playerX + ", Y: " + playerY + ", HP: " + playerHp,
-             10,
-             30
-        );
+            // ボールの反射と視認性を最大化する、専用のオーバーヘッドスポットライトを増強
+            const ballSpot = new THREE.SpotLight(0xc084fc, 4.0, 10, Math.PI / 4, 0.7, 0.2);
+            ballSpot.position.set(0, 4.5, BALL_START_Z);
+            scene.add(ballSpot);
 
-         ctx.beginPath();
-         ctx.arc(enemyX, enemyY, enemyRadius, 0, Math.PI * 2);
-         ctx.fill();
-    }
+            const spot1 = new THREE.SpotLight(0xfff5ea, 1.5, 30, Math.PI / 4, 0.5, 1);
+            spot1.position.set(0, 8, 5);
+            spot1.castShadow = true;
+            spot1.shadow.mapSize.width = 1024;
+            spot1.shadow.mapSize.height = 1024;
+            scene.add(spot1);
 
-     function Update()
-    {
-        KeyUpdate();
+            const spot2 = new THREE.SpotLight(0xfff5ea, 1.5, 20, Math.PI / 4, 0.5, 1);
+            spot2.position.set(0, 6, -8);
+            spot2.castShadow = true;
+            scene.add(spot2);
 
-        let dx = playerX - enemyX;
-        let dy = playerY - enemyY;
-        let distance = Math.sqrt(dx * dx + dy * dy);
+            const dirLight = new THREE.DirectionalLight(0xa5b4fc, 0.6);
+            dirLight.position.set(5, 10, 5);
+            dirLight.castShadow = true;
+            scene.add(dirLight);
+        }
 
-        if (distance < playerRadius + enemyRadius && !mbHit)
-        {
-            mbHit = true;
-            playerHp -= 1;
+        function buildEnvironment() {
+            const laneGeometry = new THREE.BoxGeometry(LANE_WIDTH, 0.1, LANE_LENGTH);
+            
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 1024;
+            const ctx = canvas.getContext('2d');
+            
+            const numPlanks = 39;
+            const plankWidth = canvas.width / numPlanks;
+            for (let i = 0; i < numPlanks; i++) {
+                ctx.fillStyle = i % 2 === 0 ? '#d97706' : '#b45309'; 
+                ctx.fillRect(i * plankWidth, 0, plankWidth, canvas.height);
+                ctx.fillStyle = '#78350f';
+                for (let j = 0; j < 5; j++) {
+                    ctx.fillRect(i * plankWidth + Math.random()*plankWidth, Math.random()*canvas.height, 1, Math.random()*100);
+                }
+            }
+            
+            ctx.fillStyle = '#dc2626'; 
+            ctx.fillRect(0, canvas.height - 20, canvas.width, 10);
+            
+            const laneTexture = new THREE.CanvasTexture(canvas);
+            laneTexture.wrapS = THREE.RepeatWrapping;
+            laneTexture.wrapT = THREE.RepeatWrapping;
+            
+            const laneMaterial = new THREE.MeshStandardMaterial({
+                map: laneTexture,
+                roughness: 0.15,
+                metalness: 0.05
+            });
+            
+            lane = new THREE.Mesh(laneGeometry, laneMaterial);
+            lane.position.set(0, -0.05, 0);
+            lane.receiveShadow = true;
+            scene.add(lane);
 
-            if (playerHp <= 0)
-            {
-               playerHp = 0;
-              isAlive = false;
+            // Gutter blocks
+            const gutterGeo = new THREE.BoxGeometry(0.4, 0.15, LANE_LENGTH);
+            const gutterMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
+            
+            const leftGutter = new THREE.Mesh(gutterGeo, gutterMat);
+            leftGutter.position.set(GUTTER_LEFT - 0.2, -0.08, 0);
+            scene.add(leftGutter);
+
+            const rightGutter = new THREE.Mesh(gutterGeo, gutterMat);
+            rightGutter.position.set(GUTTER_RIGHT + 0.2, -0.08, 0);
+            scene.add(rightGutter);
+
+            const gutterCylGeo = new THREE.CylinderGeometry(0.2, 0.2, LANE_LENGTH, 16);
+            const gutterCylMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
+            gutterCylGeo.rotateX(Math.PI / 2);
+
+            const leftGutterCyl = new THREE.Mesh(gutterCylGeo, gutterCylMat);
+            leftGutterCyl.position.set(GUTTER_LEFT - 0.1, -0.08, 0);
+            scene.add(leftGutterCyl);
+
+            const rightGutterCyl = new THREE.Mesh(gutterCylGeo, gutterCylMat);
+            rightGutterCyl.position.set(GUTTER_RIGHT + 0.1, -0.08, 0);
+            scene.add(rightGutterCyl);
+
+            const wallGeo = new THREE.BoxGeometry(0.5, 1, LANE_LENGTH);
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 });
+            
+            const leftWall = new THREE.Mesh(wallGeo, wallMat);
+            leftWall.position.set(GUTTER_LEFT - 0.65, 0.4, 0);
+            scene.add(leftWall);
+
+            const rightWall = new THREE.Mesh(wallGeo, wallMat);
+            rightWall.position.set(GUTTER_RIGHT + 0.65, 0.4, 0);
+            scene.add(rightWall);
+
+            const neonGeo = new THREE.BoxGeometry(0.05, 0.05, LANE_LENGTH);
+            const neonMat = new THREE.MeshBasicMaterial({ color: 0x6366f1 });
+            const leftNeon = new THREE.Mesh(neonGeo, neonMat);
+            leftNeon.position.set(GUTTER_LEFT - 0.39, 0.2, 0);
+            scene.add(leftNeon);
+
+            const rightNeon = new THREE.Mesh(neonGeo, neonMat);
+            rightNeon.position.set(GUTTER_RIGHT + 0.39, 0.2, 0);
+            scene.add(rightNeon);
+        }
+
+        function generateBallTexture(colorScheme) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            
+            const gradient = ctx.createRadialGradient(128, 128, 10, 128, 128, 128);
+            const stops = colorScheme.stops;
+            
+            gradient.addColorStop(0, stops[0]); 
+            gradient.addColorStop(0.3, stops[1]); 
+            gradient.addColorStop(0.6, stops[2]); 
+            gradient.addColorStop(0.9, stops[3]); 
+            gradient.addColorStop(1, stops[4]); 
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 256, 256);
+            
+            ctx.fillStyle = '#ffffff'; 
+            ctx.beginPath(); ctx.arc(100, 100, 17, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(156, 100, 17, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(128, 156, 19, 0, Math.PI * 2); ctx.fill();
+            
+            ctx.fillStyle = '#000000';
+            ctx.beginPath(); ctx.arc(100, 100, 13, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(156, 100, 13, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(128, 156, 15, 0, Math.PI * 2); ctx.fill();
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createBall() {
+            const ballGeo = new THREE.SphereGeometry(ballPhysics.radius, 48, 48);
+            
+            // Get selected color palette
+            const scheme = BALL_COLORS[GameState.selectedColor];
+            const ballTexture = generateBallTexture(scheme);
+            
+            const ballMat = new THREE.MeshStandardMaterial({
+                map: ballTexture,
+                roughness: 0.04,
+                metalness: 0.5,
+                emissive: new THREE.Color(scheme.emissive),
+                emissiveIntensity: scheme.emissiveIntensity
+            });
+
+            ball = new THREE.Mesh(ballGeo, ballMat);
+            ball.castShadow = true;
+            ball.receiveShadow = true;
+            scene.add(ball);
+
+            resetBallPhysics();
+        }
+
+        function update3DBallProperties(colorKey) {
+            if (!ball) return;
+            const scheme = BALL_COLORS[colorKey];
+            if (!scheme) return;
+
+            // Generate new texture
+            const newTexture = generateBallTexture(scheme);
+            
+            // Dispose of old texture if possible
+            if (ball.material.map) ball.material.map.dispose();
+            
+            // Apply updates
+            ball.material.map = newTexture;
+            ball.material.emissive.setHex(scheme.emissive);
+            ball.material.emissiveIntensity = scheme.emissiveIntensity;
+            ball.material.needsUpdate = true;
+        }
+
+        // 投球前の視覚効果ガイド
+        function createVisualGuides() {
+            // 1. ボールの定位置を示すベースリング
+            const ringGeo = new THREE.RingGeometry(0.32, 0.35, 32);
+            ringGeo.rotateX(-Math.PI / 2);
+            const ringMat = new THREE.MeshBasicMaterial({
+                color: 0x6366f1,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.75
+            });
+            ballGuideRing = new THREE.Mesh(ringGeo, ringMat);
+            ballGuideRing.position.set(0, 0.02, BALL_START_Z);
+            scene.add(ballGuideRing);
+
+            // 2. 引っ張りチャージ時に広がるインジケータリング
+            const chargeGeo = new THREE.RingGeometry(0.01, 0.38, 32);
+            chargeGeo.rotateX(-Math.PI / 2);
+            const chargeMat = new THREE.MeshBasicMaterial({
+                color: 0x10b981,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.0 
+            });
+            ballChargeRing = new THREE.Mesh(chargeGeo, chargeMat);
+            ballChargeRing.position.set(0, 0.03, BALL_START_Z);
+            scene.add(ballChargeRing);
+
+            // 3. パワーと方向を指し示す美しい「3D矢印 (Arrow Helper)」
+            const dir = new THREE.Vector3(0, 0, -1);
+            const origin = new THREE.Vector3(0, 0.08, BALL_START_Z);
+            aimArrow = new THREE.ArrowHelper(dir, origin, 1.0, 0x10b981, 0.45, 0.32);
+            scene.add(aimArrow);
+            aimArrow.visible = false;
+        }
+
+        function createPins() {
+            pinObjects.forEach(p => scene.remove(p.mesh));
+            pinObjects = [];
+
+            const pinMaterial = new THREE.MeshStandardMaterial({
+                color: 0xf8fafc,
+                roughness: 0.15,
+                metalness: 0.05
+            });
+
+            const redStripeMaterial = new THREE.MeshStandardMaterial({
+                color: 0xe11d48, 
+                roughness: 0.15,
+                metalness: 0.05
+            });
+
+            PIN_LAYOUT.forEach((pos, idx) => {
+                const pinGroup = new THREE.Group();
+
+                const baseGeo = new THREE.CylinderGeometry(0.12, 0.15, 0.3, 16);
+                const base = new THREE.Mesh(baseGeo, pinMaterial);
+                base.position.y = 0.15;
+                pinGroup.add(base);
+
+                const bellyGeo = new THREE.SphereGeometry(0.18, 16, 16);
+                bellyGeo.scale(1, 1.4, 1);
+                const belly = new THREE.Mesh(bellyGeo, pinMaterial);
+                belly.position.y = 0.38;
+                pinGroup.add(belly);
+
+                const neckGeo = new THREE.CylinderGeometry(0.08, 0.14, 0.3, 16);
+                const neck = new THREE.Mesh(neckGeo, pinMaterial);
+                neck.position.y = 0.65;
+                pinGroup.add(neck);
+
+                const stripeGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.06, 16);
+                const stripe = new THREE.Mesh(stripeGeo, redStripeMaterial);
+                stripe.position.y = 0.75;
+                pinGroup.add(stripe);
+
+                const headGeo = new THREE.SphereGeometry(0.1, 16, 16);
+                const head = new THREE.Mesh(headGeo, pinMaterial);
+                head.position.y = 0.88;
+                pinGroup.add(head);
+
+                pinGroup.traverse(child => {
+                    if (child.isMesh) {
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                    }
+                });
+
+                const targetZ = PIN_START_Z + pos.z;
+                const targetX = pos.x;
+                pinGroup.position.set(targetX, 0, targetZ);
+
+                scene.add(pinGroup);
+
+                pinObjects.push({
+                    index: idx + 1,
+                    mesh: pinGroup,
+                    startPos: new THREE.Vector3(targetX, 0, targetZ),
+                    position: new THREE.Vector3(targetX, 0, targetZ),
+                    velocity: new THREE.Vector3(0, 0, 0),
+                    angularVelocity: new THREE.Vector3(0, 0, 0),
+                    rotation: new THREE.Euler(0, 0, 0),
+                    fallen: false,
+                    mass: 1.5,
+                    radius: 0.18,
+                    height: 0.98
+                });
+            });
+        }
+
+        // 軌道点線を30個の配列座標から描画するように拡張
+        function createTrajectoryLine() {
+            const material = new THREE.LineDashedMaterial({
+                color: 0x10b981,
+                dashSize: 0.25,
+                gapSize: 0.12,
+            });
+
+            const points = [];
+            for (let i = 0; i < TRAJECTORY_DOTS_COUNT; i++) {
+                points.push(new THREE.Vector3(0, 0.05, BALL_START_Z - i * 0.8));
+            }
+
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            trajectoryLine = new THREE.Line(geometry, material);
+            trajectoryLine.computeLineDistances();
+            scene.add(trajectoryLine);
+        }
+
+        // スピン（フック回転）に連動してグニャリと曲がる予測軌道を精密レンダリング
+        function updateTrajectory() {
+            if (!trajectoryLine) return;
+            
+            const posX = currentAim.posX;
+            const angle = currentAim.angle;
+            const spin = currentAim.spin;
+            const power = currentAim.power;
+
+            // 予測曲線バッファの動的プロット
+            const positions = trajectoryLine.geometry.attributes.position.array;
+            
+            let tempX = posX;
+            let tempZ = ballPhysics.position.z;
+            let tempVelX = Math.sin(angle) * power;
+            const tempVelZ = -power; // Z推進力を一定でモデリング
+            const dt = 0.04; // 予測ステップ
+
+            for (let i = 0; i < TRAJECTORY_DOTS_COUNT; i++) {
+                positions[i * 3] = tempX;
+                positions[i * 3 + 1] = 0.055; 
+                positions[i * 3 + 2] = tempZ;
+
+                // 物理エンジンと同じ超強力なスピン軌道シミュレーション
+                tempVelX += spin * dt * 2.5; // 大胆に曲げるためスピン影響度を2.5にブースト！
+                tempVelX *= 0.992; 
+                tempX += tempVelX * dt;
+                tempZ += tempVelZ * dt;
+            }
+            
+            trajectoryLine.geometry.attributes.position.needsUpdate = true;
+            trajectoryLine.computeLineDistances(); 
+            
+            trajectoryLine.visible = (GameState.phase === 'setup');
+            
+            // 軌道ラインのカラーをパワーに応じて動的ミックス
+            const relativePower = Math.min(1, Math.max(0, (power - 12) / 20)); 
+            const r = Math.floor(255 * relativePower);
+            const g = Math.floor(255 * (1 - relativePower * 0.5));
+            trajectoryLine.material.color.setRGB(r / 255, g / 255, 0.6);
+            
+            // 足元チャージサークルの位置同期
+            if (ballGuideRing && ballChargeRing) {
+                ballGuideRing.position.x = posX;
+                ballGuideRing.position.z = ballPhysics.position.z;
+                ballChargeRing.position.x = posX;
+                ballChargeRing.position.z = ballPhysics.position.z;
+                
+                if (GameState.phase === 'setup') {
+                    ballGuideRing.visible = true;
+                    ballChargeRing.visible = true;
+                } else {
+                    ballGuideRing.visible = false;
+                    ballChargeRing.visible = false;
+                }
+            }
+
+            // --- 3D矢印 (Arrow Helper) の同期更新 ---
+            if (aimArrow) {
+                if (GameState.phase === 'setup' && isDragging) {
+                    aimArrow.visible = true;
+                    aimArrow.position.copy(ballPhysics.position);
+                    aimArrow.position.y = 0.08; // 床埋まりを防止
+
+                    // 狙っている初期方向に向ける
+                    const dir = new THREE.Vector3(Math.sin(angle), 0, -Math.cos(angle)).normalize();
+                    aimArrow.setDirection(dir);
+
+                    // パワーに応じた長さの伸縮とサイズ調整
+                    const arrowLength = 1.3 + relativePower * 2.8; 
+                    const headLen = 0.45 + relativePower * 0.15;
+                    const headW = 0.32 + relativePower * 0.12;
+                    aimArrow.setLength(arrowLength, headLen, headW);
+
+                    // 矢印の色（赤〜黄〜緑でシンクロ）
+                    const arrowColor = new THREE.Color(relativePower, 1 - relativePower * 0.5, 0.5);
+                    aimArrow.setColor(arrowColor);
+                } else {
+                    aimArrow.visible = false;
+                }
             }
         }
 
-        if (distance >= playerRadius + enemyRadius)
-        {
-            mbHit = false;
+        function resetBallPhysics() {
+            ballPhysics.position.set(0, ballPhysics.radius, BALL_START_Z);
+            ballPhysics.velocity.set(0, 0, 0);
+            ballPhysics.spin = 0;
+            ballPhysics.isGutter = false;
+            ballPhysics.isOut = false;
+            
+            ball.position.copy(ballPhysics.position);
+            ball.rotation.set(0, 0, 0);
+            
+            currentAim.posX = 0;
+            currentAim.angle = 0;
+            currentAim.power = 12;
+            currentAim.spin = 0;
+
+            resetCamera();
         }
 
-        if (!isAlive)
-        {
-            if (keys['ENTER'])
-            {
-                playerHp = 10;
-                isAlive = true;
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+
+        // --- STREAMING_CHUNK: Ball and Pin collision physics solver ---
+        // --- CUSTOM PHYSICS ENGINE ---
+        function simulatePhysics(dt) {
+            if (GameState.phase !== 'rolling') return;
+
+            // 1. Move Ball
+            let bPos = ballPhysics.position;
+            let bVel = ballPhysics.velocity;
+
+            if (!ballPhysics.isGutter) {
+                bVel.x += ballPhysics.spin * dt * 2.5; // 大胆に曲げるためスピン物理影響度を2.5にブースト！
+            }
+
+            bPos.addScaledVector(bVel, dt);
+
+            bVel.z += 0.05 * dt; 
+            bVel.x *= 0.992;      
+
+            const travelDistX = bVel.x * dt;
+            const travelDistZ = bVel.z * dt;
+            ball.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), -travelDistZ / ballPhysics.radius);
+            ball.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), travelDistX / ballPhysics.radius);
+
+            if (!ballPhysics.isGutter) {
+                if (bPos.x < GUTTER_LEFT) {
+                    ballPhysics.isGutter = true;
+                    bPos.x = GUTTER_LEFT;
+                    bVel.x = 0; 
+                    bPos.y = -0.05; 
+                    SoundFX.playGutter();
+                } else if (bPos.x > GUTTER_RIGHT) {
+                    ballPhysics.isGutter = true;
+                    bPos.x = GUTTER_RIGHT;
+                    bVel.x = 0;
+                    bPos.y = -0.05;
+                    SoundFX.playGutter();
+                }
+            } else {
+                bVel.x = 0;
+                bPos.y = -0.05;
+            }
+
+            ball.position.copy(bPos);
+
+            if (bPos.z > -10) {
+                camera.position.z = bPos.z + 2.6;
+                camera.position.x = THREE.MathUtils.lerp(camera.position.x, bPos.x, 0.05);
+                camera.position.y = THREE.MathUtils.lerp(camera.position.y, bPos.y + 1.1, 0.08);
+                camera.lookAt(bPos.x, bPos.y + 0.2, bPos.z - 4);
+            }
+
+            if (bPos.z < -16.5) {
+                ballPhysics.isOut = true;
+                SoundFX.stopRoll();
+                endRollingPhase();
+                return;
+            }
+
+            // 2. Ball vs Pin Collisions
+            pinObjects.forEach(pin => {
+                if (pin.fallen) return;
+
+                const dx = bPos.x - pin.position.x;
+                const dz = bPos.z - pin.position.z;
+                const distXZ = Math.sqrt(dx * dx + dz * dz);
+                const combinedRadius = ballPhysics.radius + pin.radius;
+
+                if (distXZ < combinedRadius && bPos.y > -0.01) {
+                    pin.fallen = true;
+                    pinsNeedsChecking = true;
+
+                    const angle = Math.atan2(dz, dx);
+                    const speed = bVel.length();
+                    
+                    pin.velocity.set(
+                        -Math.cos(angle) * speed * 0.75,
+                        speed * 0.15 + Math.random()*2, 
+                        -Math.abs(Math.sin(angle)) * speed * 0.65
+                    );
+                    
+                    pin.angularVelocity.set(
+                        (Math.random() - 0.5) * 15,
+                        (Math.random() - 0.5) * 15,
+                        (Math.random() - 0.5) * 15
+                    );
+
+                    bVel.x += Math.cos(angle) * speed * 0.15;
+                    bVel.z *= 0.85; 
+
+                    SoundFX.playHit(Math.min(speed / 15, 1.0));
+                }
+            });
+
+            // 3. Pin vs Pin Collisions
+            pinObjects.forEach((pin, i) => {
+                if (pin.velocity.lengthSq() > 0.001 || pin.angularVelocity.lengthSq() > 0.001) {
+                    
+                    pin.position.addScaledVector(pin.velocity, dt);
+                    pin.velocity.y -= 9.8 * dt; 
+
+                    if (pin.position.y < 0) {
+                        pin.position.y = 0;
+                        pin.velocity.y = -pin.velocity.y * 0.25; 
+                        pin.velocity.x *= 0.92; 
+                        pin.velocity.z *= 0.92;
+                        pin.angularVelocity.multiplyScalar(0.95);
+                    }
+
+                    pinObjects.forEach((otherPin, j) => {
+                        if (i === j || otherPin.fallen) return;
+
+                        const dx = pin.position.x - otherPin.position.x;
+                        const dz = pin.position.z - otherPin.position.z;
+                        const dist = Math.sqrt(dx * dx + dz * dz);
+                        
+                        if (dist < pin.radius * 2.2) {
+                            otherPin.fallen = true;
+                            pinsNeedsChecking = true;
+                            
+                            const angle = Math.atan2(dz, dx);
+                            const impactSpeed = pin.velocity.length();
+
+                            otherPin.velocity.set(
+                                -Math.cos(angle) * impactSpeed * 0.65,
+                                impactSpeed * 0.12 + Math.random() * 1.5,
+                                -Math.abs(Math.sin(angle)) * impactSpeed * 0.65
+                            );
+                            
+                            otherPin.angularVelocity.set(
+                                (Math.random() - 0.5) * 10,
+                                (Math.random() - 0.5) * 10,
+                                (Math.random() - 0.5) * 10
+                            );
+
+                            SoundFX.playHit(Math.min(impactSpeed / 10, 0.8));
+                        }
+                    });
+
+                    pin.rotation.x += pin.angularVelocity.x * dt;
+                    pin.rotation.y += pin.angularVelocity.y * dt;
+                    pin.rotation.z += pin.angularVelocity.z * dt;
+
+                    pin.mesh.position.copy(pin.position);
+                    pin.mesh.rotation.copy(pin.rotation);
+                }
+            });
+        }
+
+
+        // --- SCORE SYSTEM & STRIKE/SPARE EVALUATION ---
+        function countFallenPins() {
+            let newlyFallen = 0;
+            
+            pinObjects.forEach((pin, index) => {
+                if (!GameState.pinsState[index]) {
+                    return;
+                }
+                
+                const upVector = new THREE.Vector3(0, 1, 0);
+                upVector.applyEuler(pin.mesh.rotation);
+                const tiltAngle = upVector.angleTo(new THREE.Vector3(0, 1, 0));
+                
+                const displaced = pin.mesh.position.distanceTo(pin.startPos) > 0.35;
+                const tilted = tiltAngle > 0.35; 
+
+                if (tilted || displaced || pin.fallen) {
+                    GameState.pinsState[index] = false;
+                    newlyFallen++;
+                }
+            });
+
+            return newlyFallen;
+        }
+
+        function registerScore(fallenCount) {
+            const frameIdx = GameState.frame - 1;
+            const ballIdx = GameState.ballInFrame - 1;
+
+            GameState.scores[frameIdx][ballIdx] = fallenCount;
+            GameState.currentFrameScore.push(fallenCount);
+
+            return fallenCount;
+        }
+
+        function recalculateScores() {
+            let total = 0;
+            const computed = Array(10).fill(null);
+
+            for (let f = 0; f < 10; f++) {
+                const rolls = GameState.scores[f];
+                
+                if (rolls[0] === null) break;
+
+                // 10th FRAME SPECIAL LOGIC
+                if (f === 9) {
+                    if (rolls[0] !== null && rolls[1] !== null) {
+                        let frameTotal = rolls[0] + rolls[1];
+                        if (frameTotal >= 10) { 
+                            if (rolls[2] !== null) {
+                                frameTotal += rolls[2];
+                                total += frameTotal;
+                                computed[f] = total;
+                            }
+                        } else {
+                            total += frameTotal;
+                            computed[f] = total;
+                        }
+                    }
+                    continue;
+                }
+
+                // STANDARD FRAMES 1-9 LOGIC
+                if (rolls[0] === 10) { 
+                    const nextFrame1 = GameState.scores[f+1];
+                    if (nextFrame1 && nextFrame1[0] !== null) {
+                        if (nextFrame1[0] === 10 && f < 8) { 
+                            const nextFrame2 = GameState.scores[f+2];
+                            if (nextFrame2 && nextFrame2[0] !== null) {
+                                total += 10 + 10 + nextFrame2[0];
+                                computed[f] = total;
+                            }
+                        } else { 
+                            if (nextFrame1[1] !== null) {
+                                total += 10 + nextFrame1[0] + nextFrame1[1];
+                                computed[f] = total;
+                            } else if (f === 8 && GameState.scores[9][0] !== null && GameState.scores[9][1] !== null) {
+                                total += 10 + GameState.scores[9][0] + GameState.scores[9][1];
+                                computed[f] = total;
+                            }
+                        }
+                    }
+                } else if (rolls[0] + rolls[1] === 10) { 
+                    const nextFrame = GameState.scores[f+1];
+                    if (nextFrame && nextFrame[0] !== null) {
+                        total += 10 + nextFrame[0];
+                        computed[f] = total;
+                    }
+                } else { 
+                    if (rolls[1] !== null) {
+                        total += rolls[0] + rolls[1];
+                        computed[f] = total;
+                    }
+                }
+            }
+
+            GameState.cumulativeScores = computed;
+            GameState.totalScore = computed.filter(s => s !== null).pop() || 0;
+            
+            updateScoreboardUI();
+        }
+
+
+        // --- USER INTERFACE HANDLERS ---
+        function renderScoreboardLayout() {
+            const container = document.getElementById('frames-container');
+            container.innerHTML = '';
+
+            for (let f = 1; f <= 10; f++) {
+                const isLast = f === 10;
+                container.innerHTML += `
+                    <div class="flex flex-col bg-slate-900/90 border border-slate-700/50 rounded-xl min-w-[42px] overflow-hidden">
+                        <div class="text-[10px] text-slate-400 font-bold bg-slate-800/80 py-0.5 border-b border-slate-700/60">${f}</div>
+                        <div class="flex h-6 border-b border-slate-800 text-xs font-semibold">
+                            <div class="w-1/2 border-r border-slate-800 flex items-center justify-center text-slate-300 font-mono" id="f-${f}-r1">-</div>
+                            <div class="w-1/2 flex items-center justify-center text-slate-300 font-mono" id="f-${f}-r2">-</div>
+                            ${isLast ? `<div class="w-1/3 border-l border-slate-800 flex items-center justify-center text-slate-300 font-mono" id="f-${f}-r3">-</div>` : ''}
+                        </div>
+                        <div class="h-6 flex items-center justify-center text-xs font-bold text-amber-300 font-mono" id="f-${f}-total">-</div>
+                    </div>
+                `;
             }
         }
-    }
 
-     function Loop()
-    {
-        Update(); // キー入力に応じてキャラクターの座標を更新
-        draw(); // 描画する
-        requestAnimationFrame(Loop); // 次のループを呼び出す
-    }
+        function updateScoreboardUI() {
+            document.getElementById('total-score').innerText = GameState.totalScore;
+            
+            for (let f = 0; f < 10; f++) {
+                const isLast = f === 9;
+                const rolls = GameState.scores[f];
+                const frameNum = f + 1;
 
-        Loop(); // ループ開始
+                const r1Element = document.getElementById(`f-${frameNum}-r1`);
+                if (rolls[0] !== null) {
+                    r1Element.innerText = (rolls[0] === 10) ? 'X' : rolls[0];
+                } else {
+                    r1Element.innerText = '';
+                }
+
+                const r2Element = document.getElementById(`f-${frameNum}-r2`);
+                if (rolls[1] !== null) {
+                    if (rolls[0] + rolls[1] === 10 && !isLast) {
+                        r2Element.innerText = '/'; 
+                    } else if (rolls[1] === 10 && isLast) {
+                        r2Element.innerText = 'X';
+                    } else {
+                        r2Element.innerText = rolls[1];
+                    }
+                } else {
+                    r2Element.innerText = '';
+                }
+
+                if (isLast) {
+                    const r3Element = document.getElementById(`f-10-r3`);
+                    if (rolls[2] !== null) {
+                        if (rolls[2] === 10) {
+                            r3Element.innerText = 'X';
+                        } else if (rolls[1] + rolls[2] === 10 && rolls[1] !== 10) {
+                            r3Element.innerText = '/';
+                        } else {
+                            r3Element.innerText = rolls[2];
+                        }
+                    } else {
+                        r3Element.innerText = '';
+                    }
+                }
+
+                const totalElem = document.getElementById(`f-${frameNum}-total`);
+                if (GameState.cumulativeScores[f] !== null) {
+                    totalElem.innerText = GameState.cumulativeScores[f];
+                } else {
+                    totalElem.innerText = '';
+                }
+            }
+        }
+
+        function triggerAnnouncement(text, subtext) {
+            const zone = document.getElementById('announcement-zone');
+            const txt = document.getElementById('announcement-text');
+            const sub = document.getElementById('announcement-subtext');
+
+            txt.innerText = text;
+            sub.innerText = subtext;
+
+            zone.classList.remove('hidden');
+            void zone.offsetWidth;
+
+            zone.classList.remove('scale-50', 'opacity-0');
+            zone.classList.add('scale-100', 'opacity-100');
+
+            if (text === 'STRIKE!' || text === 'DOUBLE!!' || text === 'TURKEY!!!') {
+                SoundFX.playFanfare();
+            }
+
+            setTimeout(() => {
+                zone.classList.add('scale-50', 'opacity-0');
+                zone.classList.remove('scale-100', 'opacity-100');
+                setTimeout(() => zone.classList.add('hidden'), 300);
+            }, 2500);
+        }
+
+
+        // --- GAMEFLOW ACTIONS ---
+
+        function returnToTitle() {
+            SoundFX.playUiClick();
+            GameState.reset();
+            resetPinsToDeck();
+            resetBallPhysics();
+            updateScoreboardUI();
+            
+            // タイトル画面を表示
+            document.getElementById('welcome-modal').classList.remove('hidden');
+            
+            GameState.phase = 'setup';
+            updateUIPhase();
+        }
+
+        function executeThrow(posX, angle, spin, power) {
+            SoundFX.playUiClick();
+            GameState.phase = 'rolling';
+            updateUIPhase();
+
+            // チャージ用のパワーHUD、チャージサークル、3D矢印を片付ける
+            document.getElementById('power-hud').classList.remove('opacity-100', 'scale-100');
+            document.getElementById('power-hud').classList.add('opacity-0', 'scale-75');
+            if (ballChargeRing) ballChargeRing.material.opacity = 0;
+            if (aimArrow) aimArrow.visible = false;
+
+            ballPhysics.position.set(posX, ballPhysics.radius, BALL_START_Z);
+            
+            const speedZ = -power;
+            const speedX = Math.sin(angle) * power;
+            
+            ballPhysics.velocity.set(speedX, 0, speedZ);
+            ballPhysics.spin = spin; 
+
+            SoundFX.playRoll();
+        }
+
+        function endRollingPhase() {
+            GameState.phase = 'result';
+            
+            const newlyFallen = countFallenPins();
+            registerScore(newlyFallen);
+            recalculateScores();
+
+            const textElem = document.getElementById('result-text');
+            
+            const frameIdx = GameState.frame - 1;
+            const r1 = GameState.scores[frameIdx][0];
+            const r2 = GameState.scores[frameIdx][1];
+
+            let message = `${newlyFallen} 本のピンを倒しました！`;
+            
+            if (r1 === 10 && GameState.ballInFrame === 1) {
+                message = "STRIKE! 素晴らしい！";
+                let strikesInARow = 1;
+                for (let i = frameIdx - 1; i >= 0; i--) {
+                    if (GameState.scores[i][0] === 10) strikesInARow++;
+                    else break;
+                }
+                if (strikesInARow === 2) triggerAnnouncement('DOUBLE!!', '連続ストライク！');
+                else if (strikesInARow >= 3) triggerAnnouncement('TURKEY!!!', 'ターキー達成！お見事！');
+                else triggerAnnouncement('STRIKE!', '全ピンノックアウト！');
+            } else if (r1 + r2 === 10 && GameState.ballInFrame === 2) {
+                message = "SPARE! 見事カバー！";
+                triggerAnnouncement('SPARE!', 'ナイスリカバリー！');
+            } else if (newlyFallen === 0) {
+                message = "ガーター！残念。";
+            }
+
+            textElem.innerText = message;
+            updateUIPhase();
+        }
+
+        function progressNextTurn() {
+            SoundFX.playUiClick();
+            
+            const frameIdx = GameState.frame - 1;
+            const rolls = GameState.scores[frameIdx];
+
+            if (GameState.frame < 10) {
+                if (rolls[0] === 10 || GameState.ballInFrame === 2) {
+                    GameState.frame++;
+                    GameState.ballInFrame = 1;
+                    resetPinsToDeck();
+                } else {
+                    GameState.ballInFrame = 2;
+                    clearFallenPinsOnly();
+                }
+            } else {
+                if (GameState.ballInFrame === 1) {
+                    GameState.ballInFrame = 2;
+                    if (rolls[0] === 10) {
+                        resetPinsToDeck(); 
+                    } else {
+                        clearFallenPinsOnly();
+                    }
+                } else if (GameState.ballInFrame === 2) {
+                    if (rolls[0] === 10 || rolls[0] + rolls[1] === 10) {
+                        GameState.ballInFrame = 3;
+                        resetPinsToDeck();
+                    } else {
+                        endGame();
+                        return;
+                    }
+                } else {
+                    endGame();
+                    return;
+                }
+            }
+
+            GameState.phase = 'setup';
+            resetBallPhysics();
+            updateUIPhase();
+        }
+
+        function clearFallenPinsOnly() {
+            pinObjects.forEach((pin, index) => {
+                if (!GameState.pinsState[index]) {
+                    pin.mesh.visible = false;
+                    pin.fallen = true;
+                    pin.position.set(100, -100, 100); 
+                    pin.mesh.position.copy(pin.position);
+                    pin.velocity.set(0, 0, 0);
+                    pin.angularVelocity.set(0, 0, 0);
+                } else {
+                    pin.position.copy(pin.startPos);
+                    pin.mesh.position.copy(pin.position);
+                    pin.mesh.rotation.set(0, 0, 0);
+                    pin.rotation.set(0, 0, 0);
+                    pin.velocity.set(0, 0, 0);
+                    pin.angularVelocity.set(0, 0, 0);
+                    pin.fallen = false;
+                }
+            });
+        }
+
+        function resetPinsToDeck() {
+            GameState.resetPins();
+            pinObjects.forEach(pin => {
+                pin.mesh.visible = true;
+                pin.position.copy(pin.startPos);
+                pin.mesh.position.copy(pin.position);
+                pin.mesh.rotation.set(0, 0, 0);
+                pin.rotation.set(0, 0, 0);
+                pin.velocity.set(0, 0, 0);
+                pin.angularVelocity.set(0, 0, 0);
+                pin.fallen = false;
+            });
+        }
+
+        function endGame() {
+            GameState.phase = 'gameover';
+            document.getElementById('final-score').innerText = GameState.totalScore;
+            updateUIPhase();
+        }
+
+        function restartGame() {
+            SoundFX.playUiClick();
+            GameState.reset();
+            resetPinsToDeck();
+            resetBallPhysics();
+            updateScoreboardUI();
+            updateUIPhase();
+        }
+
+
+        // --- UI PHASE SYNCHRONIZATION ---
+        function updateUIPhase() {
+            const frameDisplay = document.getElementById('frame-display');
+            frameDisplay.innerText = `フレーム: ${GameState.frame} / 10 | 投球: ${GameState.ballInFrame}`;
+
+            document.getElementById('phase-aim').classList.add('hidden');
+            document.getElementById('phase-watch').classList.add('hidden');
+            document.getElementById('phase-result').classList.add('hidden');
+            document.getElementById('phase-gameover').classList.add('hidden');
+
+            if (GameState.phase === 'setup') {
+                document.getElementById('phase-aim').classList.remove('hidden');
+            } else if (GameState.phase === 'rolling') {
+                document.getElementById('phase-watch').classList.remove('hidden');
+            } else if (GameState.phase === 'result') {
+                document.getElementById('phase-result').classList.remove('hidden');
+            } else if (GameState.phase === 'gameover') {
+                document.getElementById('phase-gameover').classList.remove('hidden');
+            }
+
+            updateTrajectory();
+        }
+
+
+        // --- STREAMING_CHUNK: Binding interface UI interactions and Drag mechanics ---
+        // --- EVENT ATTACHMENTS & INTERACTIVE CONTROLS ---
+        let isDragging = false; // グローバルスコープで参照できるように変更
+
+        function bindUiEvents() {
+            // Title Screen Start
+            document.getElementById('btn-start').addEventListener('click', () => {
+                SoundFX.init();
+                SoundFX.playUiClick();
+                document.getElementById('welcome-modal').classList.add('hidden');
+            });
+
+            // Interactive Color Selector clicks
+            const colorButtons = document.querySelectorAll('.color-btn');
+            colorButtons.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const colorKey = btn.getAttribute('data-color');
+                    if (colorKey && BALL_COLORS[colorKey]) {
+                        SoundFX.playUiClick();
+                        
+                        // Set selected state
+                        GameState.selectedColor = colorKey;
+                        
+                        // Toggle UI visual selections
+                        colorButtons.forEach(b => {
+                            b.classList.remove('border-indigo-500', 'ring-2', 'ring-indigo-500/30', 'scale-105');
+                            b.classList.add('border-transparent');
+                            b.querySelector('span').classList.add('hidden');
+                        });
+                        btn.classList.remove('border-transparent');
+                        btn.classList.add('border-indigo-500', 'ring-2', 'ring-indigo-500/30', 'scale-105');
+                        btn.querySelector('span').classList.remove('hidden');
+
+                        // Update text label in Title Menu
+                        document.getElementById('color-name-display').innerText = BALL_COLORS[colorKey].name;
+
+                        // LIVE UPDATE the 3D Ball Material instantly!
+                        update3DBallProperties(colorKey);
+                    }
+                });
+            });
+
+            document.getElementById('btn-next').addEventListener('click', progressNextTurn);
+            document.getElementById('btn-restart').addEventListener('click', restartGame);
+            document.getElementById('btn-return-title').addEventListener('click', returnToTitle);
+
+            // --- FAILSAFE DRAG & DROP POINTER SYSTEM ---
+            let startX = 0;
+            let startY = 0;
+            let currentX = 0;
+            let currentY = 0;
+            let startTime = 0;
+            let initialBallX = 0;
+            
+            const pointerEl = document.getElementById('drag-pointer');
+            const powerHudEl = document.getElementById('power-hud');
+            const powerBarEl = document.getElementById('hud-power-bar');
+            const powerTextEl = document.getElementById('hud-power-text');
+
+            // 履歴トラッキング用
+            let dragPoints = [];
+
+            // UIのリアルタイム更新関数
+            function updateHUD(powerRatio) {
+                // パワー値
+                const displayPercent = Math.floor(powerRatio * 100);
+                powerBarEl.style.width = `${displayPercent}%`;
+                powerTextEl.innerText = `${displayPercent}%`;
+
+                if (powerRatio < 0.5) {
+                    powerTextEl.className = "text-xs font-black font-mono text-emerald-400 w-12 text-left";
+                } else if (powerRatio < 0.8) {
+                    powerTextEl.className = "text-xs font-black font-mono text-amber-400 w-12 text-left";
+                } else {
+                    powerTextEl.className = "text-xs font-black font-mono text-rose-500 w-12 text-left";
+                }
+
+                // スピン（ホイール調整値）
+                const spinRatio = currentAim.spin / 1.2; // -1 から 1
+                const spinPercent = Math.round(Math.abs(spinRatio) * 100);
+                
+                const spinBarLEl = document.getElementById('hud-spin-bar-L');
+                const spinBarREl = document.getElementById('hud-spin-bar-R');
+                const spinTextEl = document.getElementById('hud-spin-text');
+                
+                if (currentAim.spin < 0) { // 左スピン（フック）
+                    spinBarLEl.style.width = `${Math.abs(spinRatio) * 50}%`;
+                    spinBarREl.style.width = `0%`;
+                    spinTextEl.innerText = `◀ ${spinPercent}%`;
+                    spinTextEl.className = "text-xs font-black font-mono text-teal-400 w-12 text-left";
+                } else if (currentAim.spin > 0) { // 右スピン（スライス）
+                    spinBarLEl.style.width = `0%`;
+                    spinBarREl.style.width = `${Math.abs(spinRatio) * 50}%`;
+                    spinTextEl.innerText = `${spinPercent}% ▶`;
+                    spinTextEl.className = "text-xs font-black font-mono text-cyan-400 w-12 text-left";
+                } else {
+                    spinBarLEl.style.width = `0%`;
+                    spinBarREl.style.width = `0%`;
+                    spinTextEl.innerText = `0%`;
+                    spinTextEl.className = "text-xs font-black font-mono text-slate-400 w-12 text-left";
+                }
+
+                // チャージサークルのスケール・色調整
+                if (ballChargeRing) {
+                    ballChargeRing.material.opacity = 0.15 + (powerRatio * 0.7);
+                    
+                    if (powerRatio < 0.5) {
+                        ballChargeRing.material.color.setHex(0x10b981); 
+                    } else if (powerRatio < 0.8) {
+                        ballChargeRing.material.color.setHex(0xf59e0b); 
+                    } else {
+                        ballChargeRing.material.color.setHex(0xef4444); 
+                    }
+                    
+                    const ringScale = 1.0 + (powerRatio * 1.5);
+                    ballChargeRing.scale.set(ringScale, 1.0, ringScale);
+                }
+            }
+
+            function handleStart(clientX, clientY) {
+                if (GameState.phase !== 'setup') return;
+
+                isDragging = true;
+                startX = clientX;
+                startY = clientY;
+                currentX = clientX;
+                currentY = clientY;
+                startTime = performance.now();
+                initialBallX = ballPhysics.position.x;
+
+                dragPoints = [{
+                    x: clientX,
+                    y: clientY,
+                    t: startTime
+                }];
+
+                // Pointer indicator
+                pointerEl.style.left = `${clientX}px`;
+                pointerEl.style.top = `${clientY}px`;
+                pointerEl.style.width = '64px';
+                pointerEl.style.height = '64px';
+
+                // Power HUDを表示状態に移行
+                powerHudEl.classList.remove('opacity-0', 'scale-75');
+                powerHudEl.classList.add('opacity-100', 'scale-100');
+
+                SoundFX.playUiClick();
+            }
+
+            function handleMove(clientX, clientY) {
+                if (!isDragging) return;
+
+                currentX = clientX;
+                currentY = clientY;
+
+                pointerEl.style.left = `${clientX}px`;
+                pointerEl.style.top = `${clientY}px`;
+
+                const dx = clientX - startX;
+                const dy = clientY - startY;
+                const now = performance.now();
+
+                dragPoints.push({ x: clientX, y: clientY, t: now });
+                if (dragPoints.length > 8) dragPoints.shift();
+
+                // 1. 左右スライド位置決定（アプローチの立ち位置を変更）
+                const scaleX = 4.5 / window.innerWidth; 
+                let newX = initialBallX + dx * scaleX;
+                newX = Math.max(-1.5, Math.min(1.5, newX));
+
+                ballPhysics.position.x = newX;
+                ball.position.x = newX;
+                currentAim.posX = newX;
+
+                // 2. 引っ張り「距離」によるパワー判定
+                let powerRatio = 0.0;
+                let calculatedPower = 12;
+                let calculatedAngle = 0;
+
+                if (dy > 10) {
+                    // スリングショット引っ張り
+                    const pullDistance = Math.min(320, dy); 
+                    powerRatio = pullDistance / 320;
+                    calculatedPower = 12 + (powerRatio * 20); 
+                    
+                    calculatedAngle = -(dx / dy) * 0.45;
+                    calculatedAngle = Math.max(-0.15, Math.min(0.15, calculatedAngle));
+                } else if (dy < -15) {
+                    // 奥フリック
+                    const pushDistance = Math.min(300, -dy);
+                    powerRatio = pushDistance / 300;
+                    calculatedPower = 12 + (powerRatio * 18);
+                    
+                    calculatedAngle = (dx / -dy) * 0.45;
+                    calculatedAngle = Math.max(-0.15, Math.min(0.15, calculatedAngle));
+                }
+
+                currentAim.angle = calculatedAngle;
+                currentAim.power = calculatedPower;
+
+                // HUD更新を実行
+                updateHUD(powerRatio);
+                updateTrajectory();
+            }
+
+            function handleEnd() {
+                if (!isDragging) return;
+                isDragging = false;
+
+                // Hide pointer feedback
+                pointerEl.style.width = '0px';
+                pointerEl.style.height = '0px';
+
+                if (ballChargeRing) {
+                    ballChargeRing.material.opacity = 0;
+                }
+
+                const dy = currentY - startY;
+                const dx = currentX - startX;
+                const now = performance.now();
+                
+                let flickSpeed = 0;
+                if (dragPoints.length >= 2) {
+                    const first = dragPoints[0];
+                    const last = dragPoints[dragPoints.length - 1];
+                    const dt = (last.t - first.t) / 1000;
+                    const px = last.x - first.x;
+                    const py = last.y - first.y;
+                    flickSpeed = Math.sqrt(px*px + py*py) / (dt * 1000); // px/ms
+                }
+
+                // A. スリングショット（引っ張りリリース）判定
+                if (dy > 60) {
+                    const pullDistance = Math.min(320, dy);
+                    const powerRatio = pullDistance / 320;
+                    
+                    let finalPower = 13 + (powerRatio * 19);
+                    finalPower = Math.max(14, Math.min(32, finalPower));
+
+                    const finalX = ballPhysics.position.x;
+                    
+                    let finalAngle = -(dx / dy) * 0.45;
+                    finalAngle = Math.max(-0.15, Math.min(0.15, finalAngle));
+                    
+                    // スピンはホイール調整値をそのまま採用
+                    const finalSpin = currentAim.spin;
+
+                    executeThrow(finalX, finalAngle, finalSpin, finalPower);
+                    return;
+                }
+                
+                // B. 奥フリック判定
+                if (dy < -50 && flickSpeed > 0.4) {
+                    const finalX = ballPhysics.position.x;
+                    
+                    let angle = Math.atan2(dx, -dy) * 0.35;
+                    angle = Math.max(-0.15, Math.min(0.15, angle));
+
+                    const slideDistance = Math.min(300, -dy) / 300;
+                    let power = 13 + (slideDistance * 10) + (flickSpeed * 5);
+                    power = Math.max(15, Math.min(32, power));
+
+                    const finalSpin = currentAim.spin;
+
+                    executeThrow(finalX, angle, finalSpin, power);
+                    return;
+                }
+
+                // C. キャンセル：引っ張り・スライド不足は定位置に戻す
+                ballPhysics.position.set(ballPhysics.position.x, ballPhysics.radius, BALL_START_Z);
+                ball.position.copy(ballPhysics.position);
+                
+                currentAim.angle = 0;
+                currentAim.power = 12;
+                currentAim.spin = 0;
+
+                // HUDを閉じる
+                powerHudEl.classList.remove('opacity-100', 'scale-100');
+                powerHudEl.classList.add('opacity-0', 'scale-75');
+
+                updateTrajectory();
+            }
+
+            // --- MOUSE WHEEL SPIN ADJUSTER ---
+            // ドラッグ中にホイールを回してボールに強力なひねりカーブをチャージ！
+            window.addEventListener('wheel', (e) => {
+                if (!isDragging) return;
+                
+                // ブラウザ全体のスクロールを抑止
+                e.preventDefault();
+                
+                // 上にスクロールすると左回転(フック)、下にスクロールすると右回転(スライス)
+                const spinStep = 0.12;
+                let newSpin = currentAim.spin;
+                if (e.deltaY > 0) {
+                    newSpin += spinStep;
+                } else {
+                    newSpin -= spinStep;
+                }
+                
+                // 限界値制限
+                currentAim.spin = Math.max(-1.2, Math.min(1.2, newSpin));
+                
+                // パワー比率を求めてHUDを瞬時にアップデート
+                const currentDy = currentY - startY;
+                const pullDistance = Math.max(0, Math.min(320, currentDy));
+                const powerRatio = currentDy > 0 ? (pullDistance / 320) : 0;
+                
+                updateHUD(powerRatio);
+                updateTrajectory();
+            }, { passive: false });
+
+            // Global window listeners
+            window.addEventListener('mousedown', (e) => {
+                if (e.target.closest('.pointer-events-auto') || e.target.closest('button') || e.target.closest('.color-btn')) return;
+                handleStart(e.clientX, e.clientY);
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                handleMove(e.clientX, e.clientY);
+            });
+
+            window.addEventListener('mouseup', () => {
+                handleEnd();
+            });
+
+            window.addEventListener('touchstart', (e) => {
+                if (e.touches.length > 0) {
+                    if (e.target.closest('.pointer-events-auto') || e.target.closest('button') || e.target.closest('.color-btn')) return;
+                    handleStart(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            }, { passive: false });
+
+            window.addEventListener('touchmove', (e) => {
+                if (isDragging && e.touches.length > 0) {
+                    e.preventDefault(); 
+                    handleMove(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            }, { passive: false });
+
+            window.addEventListener('touchend', () => {
+                handleEnd();
+            });
+        }
+
+
+        // --- ENGINE LOOP ---
+        let lastTime = performance.now();
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = performance.now();
+            let dt = (time - lastTime) / 1000;
+            lastTime = time;
+            
+            if (dt > 0.1) dt = 0.1; 
+
+            simulatePhysics(dt);
+
+            renderer.render(scene, camera);
+        }
+
+
+        // --- ENTRY WINDOW LOAD ---
+        window.onload = function() {
+            renderScoreboardLayout();
+            initEngine();
+            bindUiEvents();
+            updateUIPhase();
+            
+            animate();
+        };
     </script>
 </body>
 </html>
