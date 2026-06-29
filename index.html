@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html>
+<body>
+    <!-- 1. 画用紙（Canvas）を用意する -->
+    <canvas id="gameCanvas" width="800" height="600" style="background: #eee;"></canvas>
+
+    <script>
+        // 2. HTMLから画用紙を取得し、お絵かきセット（2dコンテキスト）を用意する
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        // 主人公の初期座標
+        let playerX = 100;
+        let playerY = 50;
+        let playerSpeed = 5;
+        let playerHp = 3;
+        let playerRadius = 50;
+
+        // 敵の初期座標
+        let enemyX = canvas.width /2;
+        let enemyY = canvas.height /2;
+        let enemyRadius = 50;
+
+        // フラグ関係
+        let isAlive = true; // プレイヤーが生きているかどうか
+        let mbHit = false; // 当たったかどうかのフラグ
+
+        // キー状態の保存
+        let keys = {};
+        document.addEventListener('keydown', function(event)
+        {
+            keys[event.key.toUpperCase()] = true;
+        });
+        document.addEventListener('keyup', function(event)
+        {
+            keys[event.key.toUpperCase()] = false;
+        });
+
+
+        function KeyUpdate()
+        {
+             // キー入力に応じてキャラクターの座標を更新
+            if (keys['W'])
+            {playerY -= playerSpeed; }
+            if (keys['S'])
+            { playerY += playerSpeed; }
+            if (keys['A'])
+            { playerX -= playerSpeed; }
+            if (keys['D'])
+            { playerX += playerSpeed; }
+
+            if (playerX < playerRadius) { playerX = playerRadius; } // 画面端
+            if (playerX > canvas.width - playerRadius) { playerX = canvas.width - playerRadius; }
+            if (playerY < playerRadius) { playerY = playerRadius; }
+            if (playerY > canvas.height - playerRadius) { playerY = canvas.height - playerRadius; }
+        }
+
+    // 3. 描画する関数
+    function draw()
+    {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (!isAlive) {
+            ctx.fillText("プレイヤー死亡", 10, 50);
+           return;
+        }
+
+         ctx.fillStyle = "rgb(0, 200, 200)";
+         ctx.beginPath();
+         ctx.arc(playerX, playerY, playerRadius, 0, Math.PI * 2);
+         ctx.fill();
+
+         ctx.fillStyle = "Red";
+         ctx.font = "20px Arial";
+         ctx.fillText(
+            "X: " + playerX + ", Y: " + playerY + ", HP: " + playerHp,
+             10,
+             30
+        );
+
+         ctx.beginPath();
+         ctx.arc(enemyX, enemyY, enemyRadius, 0, Math.PI * 2);
+         ctx.fill();
+    }
+
+     function Update()
+    {
+        KeyUpdate();
+
+        let dx = playerX - enemyX;
+        let dy = playerY - enemyY;
+        let distance = Math.sqrt(dx * dx + dy * dy);
+
+        if (distance < playerRadius + enemyRadius && !mbHit)
+        {
+            mbHit = true;
+            playerHp -= 1;
+
+            if (playerHp <= 0)
+            {
+               playerHp = 0;
+              isAlive = false;
+            }
+        }
+
+        if (distance >= playerRadius + enemyRadius)
+        {
+            mbHit = false;
+        }
+
+        if (!isAlive)
+        {
+            if (keys['ENTER'])
+            {
+                playerHp = 10;
+                isAlive = true;
+            }
+        }
+    }
+
+     function Loop()
+    {
+        Update(); // キー入力に応じてキャラクターの座標を更新
+        draw(); // 描画する
+        requestAnimationFrame(Loop); // 次のループを呼び出す
+    }
+
+        Loop(); // ループ開始
+    </script>
+</body>
+</html>
